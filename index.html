@@ -201,23 +201,29 @@ const CFG=window.WSB_CONFIG||{};
 const NUVEM=!!(CFG.supabaseUrl&&CFG.supabaseKey);
 const LK='wsb-dados-v1',CK='wsb-nuvem-cache-v1',QK='wsb-nuvem-fila-v1';
 let sb=null,user=null,fila=[],enviando=false,baixando=false,mexeu=0;
+let papel='dono',donoId=null,ultAcesso=0;const USO={acessos:[],recados:[],rows:[]};
+const dono=()=>donoId||(user&&user.id);
+const soLeitura=()=>mode==='cloud'&&papel==='gestora';
+const SL='Modo acompanhamento: só o Wesley altera os dados.';
 const lsGet=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k)||'null');return v??d}catch(e){return d}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Memória do aparelho cheia.')}};
 function aplicar(d){COLS.forEach(c=>S[c]=(d&&d[c])||[]);S.cfg={...DEF,...((d&&d.cfg)||{})}}
 function loadLocal(){const d=lsGet(LK,null);if(d)aplicar(d)}
-function guardar(){if(mode==='local')lsSet(LK,S);else if(user)lsSet(CK,{uid:user.id,email:user.email||'',...S})}
+function guardar(){if(mode==='local')lsSet(LK,S);else if(user)lsSet(CK,{uid:user.id,email:user.email||'',papel,donoId,uso:USO,...S})}
 function guardarFila(){if(user)lsSet(QK,{uid:user.id,fila})}
 function enfileirar(x){mexeu++;fila=fila.filter(y=>!(y.col===x.col&&y.id===x.id));fila.push(x);guardarFila();guardar();enviar()}
 async function put(col,o){
+  if(soLeitura()){toast(SL);return}
   const i=S[col].findIndex(x=>x.id===o.id);if(i>=0)S[col][i]=o;else S[col].push(o);
   render();
   if(mode==='cloud'){const{id,...data}=o;enfileirar({op:'put',col,id,data})}else guardar();
 }
 async function del(col,id){
+  if(soLeitura()){toast(SL);return}
   S[col]=S[col].filter(x=>x.id!==id);render();
   if(mode==='cloud')enfileirar({op:'del',col,id});else guardar();
 }
-async function saveCfg(c){S.cfg=c;render();if(mode==='cloud')enfileirar({op:'put',col:'config',id:'geral',data:c});else guardar()}
+async function saveCfg(c){if(soLeitura()){toast(SL);return}S.cfg=c;render();if(mode==='cloud')enfileirar({op:'put',col:'config',id:'geral',data:c});else guardar()}
 function syncMsg(t){const e=$('sync');e.textContent=t||'';e.classList.toggle('on',!!t)}
 function statusNuvem(err){
   if(mode!=='cloud')return;
@@ -256,12 +262,15 @@ async function baixar(){
   try{
     const rows=[];
     for(let de=0;;de+=1000){
-      const{data,error}=await sb.from('registros').select('col,id,data').eq('user_id',user.id).order('col').order('id').range(de,de+999);
+      const{data,error}=await sb.from('registros').select('*').eq('user_id',dono()).order('col').order('id').range(de,de+999);
       if(error)throw error;rows.push(...data);if(data.length<1000)break;
     }
     if(fila.length||mexeu!==m0)return null;
     const d={cfg:null};COLS.forEach(c=>d[c]=[]);
     for(const r of rows){if(r.col==='config'){if(r.id==='geral')d.cfg=r.data}else if(d[r.col])d[r.col].push({...r.data,id:r.id})}
+    USO.recados=rows.filter(r=>r.col==='recados').map(r=>({...r.data,id:r.id})).sort((a,b)=>String(b.em).localeCompare(String(a.em)));
+    USO.rows=rows.filter(r=>r.col!=='recados').map(r=>({col:r.col,c:r.created_at||'',u:r.updated_at||''}));
+    if(papel==='gestora'){const{data:ac}=await sb.from('acessos').select('dia,ultimo,aberturas').eq('user_id',donoId).order('dia',{ascending:false}).limit(60);USO.acessos=ac||[]}
     aplicar(d);guardar();render();statusNuvem();
     return rows.length;
   }finally{baixando=false}
@@ -274,7 +283,11 @@ function telaLogin(msg){
 async function entrou(u){
   user=u;mode='cloud';$('login').hidden=true;
   const c=lsGet(CK,null),meu=c&&c.uid===u.id;
+  papel=meu&&c.papel==='gestora'?'gestora':'dono';donoId=meu&&c.donoId||null;
+  if(meu&&c.uso)Object.assign(USO,c.uso);
   aplicar(meu?c:null);
+  try{const{data:g,error}=await sb.from('gestores').select('dono_id').eq('gestor_id',u.id).limit(1);if(!error){if(g&&g.length){papel='gestora';donoId=g[0].dono_id}else{papel='dono';donoId=null}}}catch(e){}
+  marcaPapel();registrarAcesso();
   const q=lsGet(QK,null);fila=q&&q.uid===u.id&&Array.isArray(q.fila)?q.fila:[];
   render();
   if(!meu)syncMsg('Carregando seus dados…');
@@ -282,7 +295,7 @@ async function entrou(u){
     const n=await baixar();
     const loc=lsGet(LK,null),temLocal=loc&&COLS.some(k=>(loc[k]||[]).length);
     const mk='wsb-migrado-'+u.id;
-    if(n===0&&temLocal&&!localStorage.getItem(mk)){
+    if(papel==='dono'&&n===0&&temLocal&&!localStorage.getItem(mk)){
       if(confirm('Achei dados salvos só neste aparelho. Quer enviar tudo para a sua conta na nuvem?')){
         aplicar(loc);
         for(const k of COLS)for(const o of S[k]){const{id,...data}=o;fila.push({op:'put',col:k,id,data})}
@@ -297,7 +310,7 @@ async function entrou(u){
 async function sair(){
   try{await sb.auth.signOut()}catch(e){}
   try{localStorage.removeItem(QK);localStorage.removeItem(CK)}catch(e){}
-  user=null;fila=[];mode='local';aplicar(null);render();syncMsg('');telaLogin();
+  user=null;fila=[];mode='local';papel='dono';donoId=null;Object.assign(USO,{acessos:[],recados:[],rows:[]});marcaPapel();aplicar(null);render();syncMsg('');telaLogin();
 }
 async function iniciar(){
   if(!NUVEM){mode='local';loadLocal();render();syncMsg('Modo deste aparelho: os dados ficam salvos só neste navegador. Baixe um backup de vez em quando (Ajustes).');return}
@@ -318,6 +331,37 @@ async function iniciar(){
   if(ses)entrou(ses.user);
   else if(erro&&c&&c.uid)entrou({id:c.uid,email:c.email});
   else telaLogin();
+}
+function marcaPapel(){const e=document.querySelector('.brand small');if(e)e.textContent=papel==='gestora'?'Acompanhamento · só leitura':'Barbearia em casa'}
+function registrarAcesso(){if(!sb||!user||papel!=='dono'||Date.now()-ultAcesso<30*60e3)return;ultAcesso=Date.now();sb.rpc('registrar_acesso').then(()=>{},()=>{})}
+function enviarRecado(txt){
+  txt=String(txt||'').trim();if(!txt){toast('Escreva o que aconteceu.');return false}
+  if(mode!=='cloud'){toast('Para enviar, entre na sua conta.');return false}
+  if(soLeitura()){toast(SL);return false}
+  const o={id:uid(),texto:txt.slice(0,2000),em:new Date().toISOString()};
+  USO.recados.unshift(o);const{id,...data}=o;enfileirar({op:'put',col:'recados',id,data});toast('Recado enviado. Obrigado!');return true;
+}
+function vUso(){
+  const hoje=today(),ac=USO.acessos||[],dias=new Set(ac.map(a=>a.dia));
+  const ult=ac.reduce((m,a)=>a.ultimo>m?a.ultimo:m,'');
+  let ultTxt='Ainda não abriu o app';
+  if(ult){const d=new Date(ult),dd=diff(hoje,ymd(d)),h=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});ultTxt=dd===0?'Hoje às '+h:dd===1?'Ontem às '+h:'Há '+dd+' dias ('+fdt(ymd(d))+')'}
+  const q=[];for(let i=13;i>=0;i--)q.push(addD(hoje,-i));
+  const usados=q.filter(x=>dias.has(x)).length;
+  const lim=new Date(Date.now()-7*864e5).toISOString(),rs=USO.rows||[];
+  const novos=k=>rs.filter(r=>r.col===k&&r.c>=lim).length;
+  const alt=rs.filter(r=>r.u>=lim).length;
+  const rec=USO.recados||[];
+  return`<section class="card" style="margin-bottom:18px;border-color:var(--gold)">
+  <h3>Acompanhamento do Wesley</h3>
+  <div class="note" style="margin:4px 0 10px">Só você vê este quadro. Os dados abaixo dele são os do Wesley, só para leitura.</div>
+  <div class="row sp"><div><b>Último acesso</b><div class="note">${esc(ultTxt)}</div></div><div style="text-align:right"><b>${usados} de 14 dias</b><div class="note">usou o app</div></div></div>
+  <div style="display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin:10px 0" aria-label="Dias de uso nas últimas duas semanas">${q.map(x=>`<span title="${esc(fdt(x))}" style="height:18px;border-radius:5px;background:${dias.has(x)?'var(--gold)':'var(--line)'}"></span>`).join('')}</div>
+  <b>Últimos 7 dias</b>
+  <div class="note">${novos('clientes')} cliente(s) novo(s) · ${novos('atend')} atendimento(s) · ${novos('despesas')} despesa(s) · ${novos('entregas')} entrega(s) · ${alt} alteração(ões) no total</div>
+  <b style="display:block;margin-top:12px">Sugestões e dificuldades</b>
+  ${rec.length?rec.slice(0,10).map(r=>`<div style="border-top:1px solid var(--line);padding:8px 0"><div class="note">${esc(r.em?new Date(r.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'')}</div><div style="white-space:pre-wrap">${esc(r.texto)}</div></div>`).join(''):'<div class="note">Nenhum recado ainda.</div>'}
+  </section>`;
 }
 async function novaSenha(){
   const s1=prompt('Digite a nova senha (mínimo 6 caracteres):');if(!s1)return;
@@ -345,11 +389,12 @@ $('lgEsqueci').addEventListener('click',async()=>{
   $('lgErr').textContent=error?'Não consegui enviar agora. Tente de novo.':'Pronto! Abra seu e-mail e toque no link para criar uma nova senha.';
 });
 addEventListener('online',()=>{enviar().then(ok=>{if(ok)baixar().catch(()=>{})})});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&mode==='cloud'){const ab=document.querySelector('#dlg[open]');enviar().then(()=>{if(!ab)baixar().catch(e=>statusNuvem(e))})}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&mode==='cloud'){registrarAcesso();const ab=document.querySelector('#dlg[open]');enviar().then(()=>{if(!ab)baixar().catch(e=>statusNuvem(e))})}});
 setInterval(()=>{if(fila.length)enviar()},30000);
 
 /* ---------- cálculos ---------- */
 const cliById=id=>S.clientes.find(c=>c.id===id);
+const orfaos=()=>S.atend.filter(a=>a.clienteId&&!a.mantido&&!cliById(a.clienteId));
 const feitos=()=>S.atend.filter(a=>a.status==='feito');
 function ultimo(cid){let u='';for(const a of S.atend)if(a.clienteId===cid&&a.status==='feito'&&a.data>u)u=a.data;return u}
 function proxAg(cid){const t=today();let p='';for(const a of S.atend)if(a.clienteId===cid&&a.status==='agendado'&&a.data>=t&&(!p||a.data<p))p=a.data;return p}
@@ -529,7 +574,7 @@ const VIEWS={inicio:vInicio,agenda:vAgenda,clientes:vClientes,retorno:vRetorno,f
 const route=()=>{const h=location.hash.slice(1);return VIEWS[h]?h:'inicio'};
 function render(){
   const r=route(),a=document.activeElement,qf=a&&a.id==='q',pos=qf?a.selectionStart:0;
-  $('view').innerHTML=VIEWS[r]();
+  $('view').innerHTML=(r==='inicio'&&soLeitura()?vUso():'')+VIEWS[r]()+(r==='inicio'&&mode==='cloud'&&!soLeitura()?'<div style="text-align:center;margin-top:18px"><button class="btn ghost sm" data-act="recado">Sugestão ou dificuldade? Conta aqui</button></div>':'');
   document.querySelectorAll('#tabs a').forEach(x=>x.getAttribute('href')==='#'+r?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
   if(qf&&$('q')){$('q').focus();try{$('q').setSelectionRange(pos,pos)}catch(e){}}
 }
@@ -543,6 +588,10 @@ const foot=(id,extra='')=>`<div class="row sp" style="margin-top:6px">${id?'<but
 function cityOpts(v){const cs=C().cidades||[];const all=v&&!cs.includes(v)?[...cs,v]:cs;return opt(all,v)}
 
 const FORMS={
+recado:()=>({html:`${head('Sugestão ou dificuldade')}
+ <p class="note">Travou em alguma coisa, sentiu falta de algo ou tem uma ideia? Escreve aqui do seu jeito que a Nicole recebe.</p>
+ ${fld('Sua mensagem',`<textarea name="texto" id="f_texto" required placeholder="Ex.: não achei onde marcar que o cliente pagou no Pix"></textarea>`)}
+ <div class="row sp" style="margin-top:6px"><span></span><button class="btn" type="submit">Enviar</button></div>`,save:()=>null}),
 cli(id){const c=cliById(id)||{cidade:(C().cidades||[])[0]||'',freq:'',ativo:true};
  return{col:'clientes',html:`${head(id?'Editar cliente':'Novo cliente')}
  ${fld('Nome',inp('nome',c.nome,'text','required autocomplete="off"'))}
@@ -610,13 +659,14 @@ cfg(){const c=C();const ls=a=>(a||[]).join('\n');
  ${fld('Parabéns de aniversário',`<textarea name="msgAniver" id="f_msgAniver">${esc(c.msgAniver)}</textarea>`)}
  ${fld('Dias entre uma viagem e outra',inp('ciclo',c.ciclo,'number','inputmode="numeric"'))}
  <p class="note">{nome} vira o primeiro nome do cliente, {data} a data do último corte, {dias} os dias desde ele. Na rota: {dia} é o dia da viagem e {cidade} a cidade.</p>
+ ${(()=>{const o=orfaos();return o.length?`<h3>Limpeza</h3><p class="note">Há ${o.length} atendimento${o.length>1?'s':''} (${brl(o.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0))}) de clientes que já foram apagados. Eles ainda contam no faturamento.</p><div class="row"><button type="button" class="btn ghost sm" data-bk="orfaos">Apagar esses atendimentos</button></div>`:''})()}
  <h3>Conta e cópia de segurança</h3>
- <p class="note">${mode==='cloud'?'Conectado como '+esc(user&&user.email||'')+'. Seus dados ficam salvos na nuvem e aparecem em qualquer aparelho em que você entrar.':'Atenção: neste aparelho os dados estão salvos só no navegador. Baixe um backup de vez em quando.'}</p>
+ <p class="note">${mode==='cloud'?(soLeitura()?'Você está acompanhando os dados do Wesley (só leitura). ':'')+'Conectado como '+esc(user&&user.email||'')+'. Seus dados ficam salvos na nuvem e aparecem em qualquer aparelho em que você entrar.':'Atenção: neste aparelho os dados estão salvos só no navegador. Baixe um backup de vez em quando.'}</p>
  <div class="row"><button type="button" class="btn ghost sm" data-bk="file">Baixar backup (arquivo)</button><button type="button" class="btn ghost sm" data-bk="open">Restaurar de arquivo</button></div>
  <div class="row" style="margin-top:8px"><button type="button" class="btn ghost sm" data-bk="copy">Copiar backup</button><button type="button" class="btn ghost sm" data-bk="show">Colar backup</button></div>
  <input type="file" id="bkFile" accept="application/json,.json,.txt" hidden>
  <div id="bkBox" hidden>${fld('Cole aqui o backup copiado',`<textarea id="bkTxt" name="bkTxt"></textarea>`)}<button type="button" class="btn sm" data-bk="load" style="margin-top:8px">Juntar este backup aos dados</button></div>
- ${mode==='cloud'?'<div class="row" style="margin-top:12px"><button type="button" class="btn ghost sm" data-bk="sair">Sair da conta</button></div>':''}
+ ${mode==='cloud'?'<div class="row" style="margin-top:12px">'+(soLeitura()?'':'<button type="button" class="btn ghost sm" data-bk="recado">Sugestão ou dificuldade</button>')+'<button type="button" class="btn ghost sm" data-bk="sair">Sair da conta</button></div>':''}
  ${foot(null)}`,
  save(f){const L=s=>String(s||'').split('\n').map(x=>x.trim()).filter(Boolean);
   return{...C(),preco:numIn(f.preco)||25,precoNovo:numIn(f.precoNovo),precoNovoData:f.precoNovoData,metaRec:parseInt(f.metaRec)||0,metaDia:parseInt(f.metaDia)||0,metaSemana:numIn(f.metaSemana),ciclo:parseInt(f.ciclo)||15,msgRota:f.msgRota,msgAniver:f.msgAniver,ativosDias:parseInt(f.ativosDias)||60,cidades:L(f.cidades),servicos:L(f.servicos),catDesp:L(f.catDesp),catMoto:L(f.catMoto),plataformas:L(f.plataformas),motoModelo:f.motoModelo.trim(),motoAno:f.motoAno.trim(),motoPlaca:f.motoPlaca.trim(),msg:f.msg}}}}
@@ -636,6 +686,8 @@ $('frm').addEventListener('submit',e=>{
   e.preventDefault();if(!cur)return;
   const f=Object.fromEntries(new FormData($('frm')));
   for(const el of $('frm').querySelectorAll('input.dt')){const v=el.value.trim();if(!v){f[el.name]='';continue}const iso=brIso(v);if(!iso){toast('Data inválida: use dd/mm/aaaa');el.focus();return}f[el.name]=iso}
+  if(cur.k==='recado'){if(enviarRecado(f.texto))closeForm();return}
+  if(soLeitura()){toast(SL);closeForm();return}
   const o=cur.F.save(f,cur.id);
   if(cur.F.col)put(cur.F.col,o);else saveCfg(o);
   if(cur.F.col==='clientes'&&f.ultimo&&f.ultimo!==ultimo(o.id)&&f.ultimo<=today())put('atend',{id:uid(),clienteId:o.id,nome:o.nome,cidade:o.cidade,data:f.ultimo,hora:'',servico:(C().servicos||['Corte'])[0],valor:o.valor||precoEm(f.ultimo),status:'feito',forma:'',obs:'Último corte lançado no cadastro'});
@@ -644,13 +696,20 @@ $('frm').addEventListener('submit',e=>{
 $('frm').addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
   if(t.hasAttribute('data-close')){closeForm();return}
-  if(t.hasAttribute('data-del')){if(t.dataset.sure){del(cur.F.col,cur.id);toast('Excluído');closeForm()}else{t.dataset.sure=1;t.textContent='Toque de novo para excluir'}return}
+  if(t.hasAttribute('data-del')){if(t.dataset.sure){
+    if(soLeitura()){toast(SL);closeForm();return}
+    if(cur.F.col==='clientes'){const hs=S.atend.filter(a=>a.clienteId===cur.id);
+      if(hs.length){const tot=hs.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0);
+        if(confirm('Este cliente tem '+hs.length+' atendimento'+(hs.length>1?'s':'')+' ('+brl(tot)+') no histórico.\n\nOK = apagar o cliente e todo o histórico dele (some do faturamento).\nCancelar = apagar só o cadastro e manter os atendimentos nas contas.'))hs.forEach(a=>del('atend',a.id));else hs.forEach(a=>put('atend',{...a,mantido:true}))}}
+    del(cur.F.col,cur.id);toast('Excluído');closeForm()}else{t.dataset.sure=1;t.textContent='Toque de novo para excluir'}return}
   const bk=t.dataset.bk;
   if(bk==='copy'){const txt=backupTxt();navigator.clipboard.writeText(txt).then(()=>toast('Backup copiado. Cole num lugar seguro.'),()=>{$('bkBox').hidden=false;$('bkTxt').value=txt;toast('Copie o texto da caixa.')})}
   if(bk==='file'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backupTxt()],{type:'application/json'}));a.download='backup-wesley-barber-'+today()+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Backup baixado')}
   if(bk==='open'){$('bkFile').value='';$('bkFile').click()}
   if(bk==='show'){$('bkBox').hidden=false;$('bkTxt').value='';$('bkTxt').focus()}
   if(bk==='load')restaurar($('bkTxt').value);
+  if(bk==='orfaos'){if(soLeitura()){toast(SL);return}const o=orfaos();if(confirm('Apagar '+o.length+' atendimento(s) de clientes que já foram apagados?')){o.forEach(a=>del('atend',a.id));toast('Limpeza feita');closeForm()}return}
+  if(bk==='recado'){openForm('recado');return}
   if(bk==='sair'){if(fila.length&&!confirm('Ainda há '+fila.length+' alteração(ões) sem enviar (sem internet). Se sair agora, elas se perdem. Sair mesmo assim?'))return;closeForm();sair()}
 });
 

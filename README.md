@@ -4,7 +4,7 @@ App web (abre no navegador do celular e pode ser instalado na tela inicial) para
 barbeiro que atende a domicílio: clientes, agenda, painel de retorno com lembrete por
 WhatsApp, rota de viagem, despesas, moto, entregas (Uber/99) e gráficos.
 
-- **Link do app:** https://nicoleduarte-dotcom.github.io/wesley-barber/
+- **Link do app:** https://wesleysoaresbarber.github.io/wesley-barber/
 - **Publicação:** automática. Cada alteração na branch `main` é publicada em 1 a 2 minutos
   pelo GitHub Actions (`.github/workflows/pages.yml`).
 - **Dados:** Supabase (login por e-mail e senha). Sem Supabase configurado, o app funciona em
