@@ -1,6 +1,6 @@
 /* Service worker: deixa o app abrir sem internet e sempre busca a versão nova
    quando há sinal (rede primeiro, cópia guardada se a rede falhar ou demorar). */
-const CACHE = 'wsb-v1';
+const CACHE = 'wsb-v2';
 const CORE = ['./', './index.html', './config.js', './vendor/supabase.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
