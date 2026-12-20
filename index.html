@@ -394,7 +394,8 @@ setInterval(()=>{if(fila.length)enviar()},30000);
 
 /* ---------- cálculos ---------- */
 const cliById=id=>S.clientes.find(c=>c.id===id);
-const orfaos=()=>S.atend.filter(a=>a.clienteId&&!a.mantido&&!cliById(a.clienteId));
+const orfaos=()=>S.atend.filter(a=>a.clienteId&&!cliById(a.clienteId));
+const VERSAO='20/12/2026 · 2';
 const feitos=()=>S.atend.filter(a=>a.status==='feito');
 function ultimo(cid){let u='';for(const a of S.atend)if(a.clienteId===cid&&a.status==='feito'&&a.data>u)u=a.data;return u}
 function proxAg(cid){const t=today();let p='';for(const a of S.atend)if(a.clienteId===cid&&a.status==='agendado'&&a.data>=t&&(!p||a.data<p))p=a.data;return p}
@@ -659,8 +660,9 @@ cfg(){const c=C();const ls=a=>(a||[]).join('\n');
  ${fld('Parabéns de aniversário',`<textarea name="msgAniver" id="f_msgAniver">${esc(c.msgAniver)}</textarea>`)}
  ${fld('Dias entre uma viagem e outra',inp('ciclo',c.ciclo,'number','inputmode="numeric"'))}
  <p class="note">{nome} vira o primeiro nome do cliente, {data} a data do último corte, {dias} os dias desde ele. Na rota: {dia} é o dia da viagem e {cidade} a cidade.</p>
- ${(()=>{const o=orfaos();return o.length?`<h3>Limpeza</h3><p class="note">Há ${o.length} atendimento${o.length>1?'s':''} (${brl(o.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0))}) de clientes que já foram apagados. Eles ainda contam no faturamento.</p><div class="row"><button type="button" class="btn ghost sm" data-bk="orfaos">Apagar esses atendimentos</button></div>`:''})()}
+ ${(()=>{const o=orfaos();return `<h3>Limpeza</h3>`+(o.length?`<p class="note">Há ${o.length} atendimento${o.length>1?'s':''} (${brl(o.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0))}) de clientes que já foram apagados. Eles ainda contam no faturamento.</p><div class="row"><button type="button" class="btn ghost sm" data-bk="orfaos">Apagar esses atendimentos</button></div>`:`<p class="note">Tudo limpo: nenhum atendimento de cliente apagado está contando no faturamento.</p>`)})()}
  <h3>Conta e cópia de segurança</h3>
+ <p class="note">Versão do app: ${VERSAO}</p>
  <p class="note">${mode==='cloud'?(soLeitura()?'Você está acompanhando os dados do Wesley (só leitura). ':'')+'Conectado como '+esc(user&&user.email||'')+'. Seus dados ficam salvos na nuvem e aparecem em qualquer aparelho em que você entrar.':'Atenção: neste aparelho os dados estão salvos só no navegador. Baixe um backup de vez em quando.'}</p>
  <div class="row"><button type="button" class="btn ghost sm" data-bk="file">Baixar backup (arquivo)</button><button type="button" class="btn ghost sm" data-bk="open">Restaurar de arquivo</button></div>
  <div class="row" style="margin-top:8px"><button type="button" class="btn ghost sm" data-bk="copy">Copiar backup</button><button type="button" class="btn ghost sm" data-bk="show">Colar backup</button></div>
@@ -698,17 +700,15 @@ $('frm').addEventListener('click',e=>{
   if(t.hasAttribute('data-close')){closeForm();return}
   if(t.hasAttribute('data-del')){if(t.dataset.sure){
     if(soLeitura()){toast(SL);closeForm();return}
-    if(cur.F.col==='clientes'){const hs=S.atend.filter(a=>a.clienteId===cur.id);
-      if(hs.length){const tot=hs.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0);
-        if(confirm('Este cliente tem '+hs.length+' atendimento'+(hs.length>1?'s':'')+' ('+brl(tot)+') no histórico.\n\nOK = apagar o cliente e todo o histórico dele (some do faturamento).\nCancelar = apagar só o cadastro e manter os atendimentos nas contas.'))hs.forEach(a=>del('atend',a.id));else hs.forEach(a=>put('atend',{...a,mantido:true}))}}
-    del(cur.F.col,cur.id);toast('Excluído');closeForm()}else{t.dataset.sure=1;t.textContent='Toque de novo para excluir'}return}
+    if(cur.F.col==='clientes')S.atend.filter(a=>a.clienteId===cur.id).forEach(a=>del('atend',a.id));
+    del(cur.F.col,cur.id);toast('Excluído');closeForm()}else{t.dataset.sure=1;let msg='Toque de novo para excluir';if(cur.F.col==='clientes'){const hs=S.atend.filter(a=>a.clienteId===cur.id);if(hs.length)msg='Toque de novo: apaga o cliente e '+hs.length+' atendimento'+(hs.length>1?'s':'')+' ('+brl(hs.filter(a=>a.status==='feito').reduce((x,a)=>x+num(a.valor),0))+')'}t.textContent=msg}return}
   const bk=t.dataset.bk;
   if(bk==='copy'){const txt=backupTxt();navigator.clipboard.writeText(txt).then(()=>toast('Backup copiado. Cole num lugar seguro.'),()=>{$('bkBox').hidden=false;$('bkTxt').value=txt;toast('Copie o texto da caixa.')})}
   if(bk==='file'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backupTxt()],{type:'application/json'}));a.download='backup-wesley-barber-'+today()+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Backup baixado')}
   if(bk==='open'){$('bkFile').value='';$('bkFile').click()}
   if(bk==='show'){$('bkBox').hidden=false;$('bkTxt').value='';$('bkTxt').focus()}
   if(bk==='load')restaurar($('bkTxt').value);
-  if(bk==='orfaos'){if(soLeitura()){toast(SL);return}const o=orfaos();if(confirm('Apagar '+o.length+' atendimento(s) de clientes que já foram apagados?')){o.forEach(a=>del('atend',a.id));toast('Limpeza feita');closeForm()}return}
+  if(bk==='orfaos'){if(soLeitura()){toast(SL);return}if(!t.dataset.sure){t.dataset.sure=1;t.textContent='Toque de novo para apagar';return}orfaos().forEach(a=>del('atend',a.id));toast('Limpeza feita');closeForm();return}
   if(bk==='recado'){openForm('recado');return}
   if(bk==='sair'){if(fila.length&&!confirm('Ainda há '+fila.length+' alteração(ões) sem enviar (sem internet). Se sair agora, elas se perdem. Sair mesmo assim?'))return;closeForm();sair()}
 });
@@ -743,7 +743,7 @@ addEventListener('hashchange',()=>{render();scrollTo(0,0)});
 /* ---------- início ---------- */
 render();
 iniciar();
-if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator&&location.protocol==='https:'){const tinha=!!navigator.serviceWorker.controller;let recarregou=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(tinha&&!recarregou&&!fila.length){recarregou=true;location.reload()}});navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{})}
 }
 </script>
 </body>
