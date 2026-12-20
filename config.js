@@ -5,6 +5,6 @@
    A chave anon é pública por natureza: quem protege os dados são as regras (RLS)
    do arquivo supabase/schema.sql. */
 window.WSB_CONFIG = {
-  supabaseUrl: '',
-  supabaseKey: ''
+  supabaseUrl: 'https://maawtkigxhcbqyjbqgbg.supabase.co',
+  supabaseKey: 'sb_publishable_sWpgTsB4CwPNAMAzZqTaeA_sFbvvo_U'
 };
